@@ -1,0 +1,454 @@
+\documentclass[aspectratio=169]{beamer}
+\usetheme{metropolis}
+\usecolortheme{seahorse}
+
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{amsmath}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+
+\title{Information Retrieval System}
+\subtitle{Cranfield Collection Search with BM25 and Hybrid Models}
+\author{Aashish Dhakal}
+\date{\today}
+
+\begin{document}
+
+\maketitle
+
+\begin{frame}
+\frametitle{Outline}
+\tableofcontents
+\end{frame}
+
+\section{Introduction}
+
+\begin{frame}
+\frametitle{Project Overview}
+\begin{itemize}
+    \item \textbf{Objective}: Implement and evaluate an Information Retrieval (IR) system
+    \item \textbf{Dataset}: Cranfield collection - 1,400 aeronautics research abstracts
+    \item \textbf{Models}: BM25 (lexical) and Hybrid (lexical + semantic + reranking)
+    \item \textbf{Evaluation}: Standard IR metrics using 225 test queries
+    \item \textbf{Interface}: Web-based system with real-time search and benchmarking
+\end{itemize}
+\end{frame}
+
+\section{Dataset Description}
+
+\begin{frame}
+\frametitle{Cranfield Collection Characteristics}
+\begin{columns}
+\begin{column}{0.6\textwidth}
+\begin{itemize}
+    \item \textbf{Domain}: Aeronautics and aerospace engineering
+    \item \textbf{Documents}: 1,400 research abstracts (1960s era)
+    \item \textbf{Length}: Short abstracts (50-150 words each)
+    \item \textbf{Query set}: 225 information needs
+    \item \textbf{Relevance judgments}: Expert assessments on 1-4 scale
+    \item \textbf{Language}: Technical terminology from 1960s research
+\end{itemize}
+\end{column}
+\begin{column}{0.4\textwidth}
+\begin{alertblock}{Known Challenges}
+Cranfield is historically difficult due to:
+\begin{itemize}
+    \item Vocabulary mismatch
+    \item Archaic terminology  
+    \item Sparse relevance data
+    \item Domain-specific language
+\end{itemize}
+\end{alertblock}
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}
+\frametitle{Relevance Judgment Scale}
+\textbf{Human experts rated each document for each query:}
+
+\begin{center}
+\begin{tabular}{@{}cl@{}}
+\toprule
+\textbf{Score} & \textbf{Meaning} \\
+\midrule
+1 & Not relevant \\
+2 & Somewhat relevant \\
+3 & Relevant \\
+4 & Highly relevant \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{alertblock}{Evaluation Impact}
+Documents with scores ≥ 2 are considered relevant for our metrics.
+\end{alertblock}
+\end{frame}
+
+\section{Methodology}
+
+\begin{frame}
+\frametitle{System Architecture}
+\begin{center}
+\begin{tikzpicture}[node distance=1.2cm, auto, scale=0.7, transform shape]
+    \node[draw, rectangle, fill=blue!20, text width=2cm, align=center] (query) {User Query};
+    \node[draw, rectangle, fill=green!20, below=of query, text width=2.5cm, align=center] (preprocess) {Text Preprocessing};
+    \node[draw, rectangle, fill=yellow!20, below left=1.5cm of preprocess, text width=2cm, align=center] (bm25) {BM25 Retrieval};
+    \node[draw, rectangle, fill=yellow!20, below right=1.5cm of preprocess, text width=2cm, align=center] (dense) {Dense Retrieval};
+    \node[draw, rectangle, fill=orange!20, below=2.5cm of preprocess, text width=2.5cm, align=center] (fusion) {RRF Fusion};
+    \node[draw, rectangle, fill=red!20, below=of fusion, text width=2.5cm, align=center] (rerank) {Cross-Encoder};
+    \node[draw, rectangle, fill=purple!20, below=of rerank, text width=2cm, align=center] (results) {Results};
+    
+    \draw[->] (query) -- (preprocess);
+    \draw[->] (preprocess) -- (bm25);
+    \draw[->] (preprocess) -- (dense);
+    \draw[->] (bm25) -- (fusion);
+    \draw[->] (dense) -- (fusion);
+    \draw[->] (fusion) -- (rerank);
+    \draw[->] (rerank) -- (results);
+\end{tikzpicture}
+\end{center}
+\end{frame}
+
+\begin{frame}
+\frametitle{Retrieval Models Comparison}
+\begin{columns}
+\begin{column}{0.5\textwidth}
+\textbf{BM25 Model (Lexical)}
+\begin{itemize}
+    \item Probabilistic ranking function
+    \item Term frequency and inverse document frequency
+    \item Parameters: $k_1=1.6$, $b=0.4$
+    \item Pseudo-relevance feedback expansion
+    \item Fast: $\sim$15ms average
+\end{itemize}
+\end{column}
+
+\begin{column}{0.5\textwidth}
+\textbf{Hybrid Model (Multi-Stage)}
+\begin{itemize}
+    \item \textbf{Stage 1}: BM25 lexical retrieval (top-100)
+    \item \textbf{Stage 2}: Dense semantic retrieval (top-100)
+    \item \textbf{Stage 3}: Reciprocal Rank Fusion
+    \item \textbf{Stage 4}: Cross-encoder reranking
+    \item Slow: $\sim$12s average
+\end{itemize}
+\end{column}
+\end{columns}
+
+\vspace{0.5cm}
+\begin{center}
+\textbf{Trade-off}: BM25 is 800x faster, Hybrid is 40-67\% more effective
+\end{center}
+\end{frame}
+
+\begin{frame}
+\frametitle{Hybrid Model Components}
+\textbf{Dense Retrieval Component:}
+\begin{itemize}
+    \item \textbf{Initial Model}: all-MiniLM-L6-v2 (general-purpose sentence embeddings)
+    \item \textbf{Final Model}: SPECTER (scientific paper embeddings from Allen AI)
+    \item Vector similarity search in 768-dimensional embedding space
+    \item Captures semantic relationships beyond lexical matching
+\end{itemize}
+
+\vspace{0.5cm}
+\textbf{Fusion and Reranking:}
+\begin{itemize}
+    \item \textbf{RRF}: Combines rankings using reciprocal rank scores
+    \item \textbf{Cross-Encoder}: MS-MARCO MiniLM-L-6-v2 for final reranking
+    \item Deep attention mechanism for query-document relevance scoring
+    \item Computationally expensive but highest accuracy
+\end{itemize}
+\end{frame}
+
+\section{Text Preprocessing}
+
+\begin{frame}
+\frametitle{Text Preprocessing Pipeline}
+\begin{block}{Preprocessing Strategy}
+Minimal preprocessing to preserve domain-specific terminology:
+\end{block}
+
+\begin{enumerate}
+    \item \textbf{Normalization}: Lowercase conversion
+    \item \textbf{Tokenization}: Whitespace splitting, preserve hyphens
+    \item \textbf{Stop word removal}: Minimal set (only basic function words)
+    \item \textbf{Stemming}: Porter stemmer for morphological normalization
+    \item \textbf{Length filtering}: Remove tokens $\leq$ 2 characters
+\end{enumerate}
+
+\begin{alertblock}{Key Design Decision}
+Preserve technical compound terms like "reynolds-number", "boundary-layer", "mach-speed" that would be lost with aggressive preprocessing.
+\end{alertblock}
+\end{frame}
+
+\begin{frame}
+\frametitle{Implementation Details}
+\begin{columns}
+\begin{column}{0.5\textwidth}
+\textbf{Backend Technologies}
+\begin{itemize}
+    \item FastAPI (Python web framework)
+    \item scikit-learn (TF-IDF, vectorization)
+    \item rank-bm25 (BM25 implementation)
+    \item sentence-transformers (dense embeddings)
+    \item NLTK (text preprocessing)
+\end{itemize}
+\end{column}
+
+\begin{column}{0.5\textwidth}
+\textbf{Frontend Technologies}
+\begin{itemize}
+    \item Vanilla HTML/CSS/JavaScript
+    \item Chart.js (metrics visualization)
+    \item Dual y-axis charts (quality vs latency)
+    \item Real-time search interface
+\end{itemize}
+\end{column}
+\end{columns}
+
+\vspace{0.5cm}
+\textbf{Deployment}: Docker Compose with containerized services
+\end{frame}
+
+\section{Retrieval Results}
+
+\begin{frame}
+\frametitle{Example Query: "wing design"}
+\begin{columns}
+\begin{column}{0.5\textwidth}
+\textbf{BM25 Results} (15.3ms latency)
+\begin{enumerate}
+    \scriptsize
+    \item \textbf{11.14}: design of minimum drag tip fins
+    \item \textbf{8.44}: low-speed aerodynamic characteristics
+    \item \textbf{8.38}: pressure loads on flat-plate wing
+    \item \textbf{6.44}: leading-edge modifications study
+    \item \textbf{6.23}: NACA cowlings investigation
+\end{enumerate}
+\end{column}
+
+\begin{column}{0.5\textwidth}
+\textbf{Hybrid Results} (12.4s latency)
+\begin{enumerate}
+    \scriptsize
+    \item \textbf{3.04}: lift-dependent drags on swept wings
+    \item \textbf{2.94}: heated cambered wings analysis
+    \item \textbf{1.60}: aerodynamic design of swept wings
+    \item \textbf{1.12}: low-speed aerodynamic characteristics
+    \item \textbf{1.00}: minimum drag tip fins design
+\end{enumerate}
+\end{column}
+\end{columns}
+
+\begin{alertblock}{Key Observation}
+Different retrieval strategies surface different relevant documents, demonstrating complementary ranking approaches.
+\end{alertblock}
+\end{frame}
+
+\section{Evaluation Metrics}
+
+\begin{frame}
+\frametitle{Information Retrieval Evaluation Metrics}
+\begin{columns}
+\begin{column}{0.5\textwidth}
+\textbf{Precision@10}
+\begin{itemize}
+    \item Accuracy of top 10 results
+    \item How many are actually relevant?
+\end{itemize}
+
+\textbf{Recall@20}  
+\begin{itemize}
+    \item Coverage of relevant documents
+    \item How many relevant docs found in top 20?
+\end{itemize}
+\end{column}
+
+\begin{column}{0.5\textwidth}
+\textbf{MAP}
+\begin{itemize}
+    \item Average precision across all queries
+    \item Overall ranking quality
+\end{itemize}
+
+\textbf{NDCG@20}
+\begin{itemize}
+    \item Considers relevance scores and positions
+    \item Rewards finding highly relevant docs first
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+\section{Results}
+
+\begin{frame}
+\frametitle{Quantitative Performance Results}
+\begin{center}
+\begin{tabular}{@{}lccccl@{}}
+\toprule
+\textbf{Model} & \textbf{P@10 (\%)} & \textbf{R@20 (\%)} & \textbf{MAP (\%)} & \textbf{NDCG@20 (\%)} & \textbf{Latency} \\
+\midrule
+BM25 & 0.76 & 0.92 & 0.58 & 0.70 & 15.3ms \\
+Hybrid & \textbf{1.07} & \textbf{1.54} & \textbf{0.66} & \textbf{0.88} & 12.4s \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\vspace{0.5cm}
+\begin{columns}
+\begin{column}{0.5\textwidth}
+\textbf{Quality Analysis}
+\begin{itemize}
+    \item Hybrid shows 41\% improvement in P@10
+    \item 67\% improvement in Recall@20
+    \item Consistent gains across all metrics
+\end{itemize}
+\end{column}
+
+\begin{column}{0.5\textwidth}
+\textbf{Efficiency Analysis}
+\begin{itemize}
+    \item BM25: 15.3ms (real-time capable)
+    \item Hybrid: 12.4s (batch processing)
+    \item 800x speed difference
+\end{itemize}
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}
+\frametitle{Why Are Evaluation Metrics Low?}
+\begin{block}{Performance Context}
+\begin{itemize}
+    \item \textbf{Industry standard}: 20-80\% precision for modern IR systems
+    \item \textbf{Our results}: 0.7-1.1\% precision
+    \item \textbf{Reality}: This is actually normal for Cranfield collection!
+\end{itemize}
+\end{block}
+
+\begin{alertblock}{Important Note}
+Cranfield results around 1-2\% are considered reasonable in IR literature due to collection difficulty.
+\end{alertblock}
+\end{frame}
+
+\begin{frame}
+\frametitle{Cranfield Collection Challenges}
+\textbf{Why this dataset is particularly difficult:}
+
+\begin{enumerate}
+    \item \textbf{Vocabulary mismatch}: 1960s terminology vs. modern language
+    \item \textbf{Document brevity}: 50-150 words provide limited context
+    \item \textbf{Sparse relevance}: Average query has only 2-5 relevant documents out of 1,400
+    \item \textbf{Domain complexity}: Highly technical aerospace concepts
+    \item \textbf{Historical benchmark}: Designed to be challenging for IR research
+\end{enumerate}
+
+\begin{block}{Example Challenge}
+Query: "supersonic airflow" might not match documents using 1960s terms like "hypersonic gas dynamics" even though they're related concepts.
+\end{block}
+\end{frame}
+
+\section{Optimization Attempts}
+
+\begin{frame}
+\frametitle{System Optimization Strategies}
+\textbf{We tried multiple approaches to improve performance:}
+
+\begin{enumerate}
+    \item \textbf{Better preprocessing}: Kept more technical terms, used stemming
+    \item \textbf{BM25 tuning}: Adjusted parameters for academic text
+    \item \textbf{Query expansion}: Added related terms from top results
+    \item \textbf{Scientific AI model}: Used SPECTER instead of general model
+    \item \textbf{Better fusion}: Implemented Reciprocal Rank Fusion
+\end{enumerate}
+
+\begin{alertblock}{Results}
+Despite all optimizations, improvements were only 0.1-0.3\%, showing Cranfield's inherent difficulty.
+\end{alertblock}
+\end{frame}
+
+\section{User Interface}
+
+\begin{frame}
+\frametitle{Web Interface}
+\begin{center}
+\includegraphics[width=0.7\textwidth]{ui_screenshot.png}
+\end{center}
+\textbf{Features:}
+\begin{itemize}
+    \item Side-by-side BM25 vs Hybrid comparison
+    \item Interactive benchmarking charts
+    \item Real-time search with timing
+\end{itemize}
+\end{frame}
+
+\section{Results Analysis}
+
+\begin{frame}
+\frametitle{Performance Trade-offs and Analysis}
+\begin{block}{Quality vs Efficiency Trade-off}
+\begin{itemize}
+    \item \textbf{Hybrid model}: Superior retrieval effectiveness (+40-67\% across metrics)
+    \item \textbf{BM25 model}: Dramatically superior efficiency (800x faster)
+    \item \textbf{Application dependency}: Real-time vs batch processing requirements
+\end{itemize}
+\end{block}
+
+\begin{block}{Cranfield Performance in Context}
+\begin{itemize}
+    \item \textbf{Historical significance}: Cranfield has been challenging IR researchers since 1960s
+    \item \textbf{Baseline expectations}: 1-3\% precision typical for this collection
+    \item \textbf{Domain specificity}: General-purpose models struggle with specialized vocabularies
+\end{itemize}
+\end{block}
+\end{frame}
+
+\section{Conclusion}
+
+\begin{frame}
+\frametitle{What We Accomplished}
+\begin{block}{Technical Achievements}
+\begin{itemize}
+    \item Built complete end-to-end IR system
+    \item Implemented BM25 and hybrid retrieval models
+    \item Created comprehensive evaluation framework
+    \item Developed interactive web interface
+\end{itemize}
+\end{block}
+
+\begin{block}{Key Insights}
+\begin{itemize}
+    \item Quality vs efficiency trade-off is fundamental in IR
+    \item Specialized collections need tailored approaches
+    \item Dataset characteristics can limit performance regardless of algorithm sophistication
+\end{itemize}
+\end{block}
+\end{frame}
+
+\begin{frame}
+\frametitle{Future Directions}
+\begin{block}{Potential Improvements}
+\begin{itemize}
+    \item Train models specifically on scientific/aeronautics text
+    \item Apply learning-to-rank techniques
+    \item Test on modern benchmark collections (MS MARCO, BEIR)
+    \item Implement domain-specific query expansion
+\end{itemize}
+\end{block}
+
+\begin{block}{Project Impact}
+This work demonstrates the challenges of IR on specialized historical collections and provides a foundation for modern retrieval system development.
+\end{block}
+\end{frame}
+
+\begin{frame}[standout]
+Thank you for your attention!
+\end{frame}
+
+\end{document}

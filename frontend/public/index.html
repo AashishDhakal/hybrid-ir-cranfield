@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Cranfield IR Demo</title>
+    <style>
+      body {
+        font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu,
+          Cantarell, Noto Sans, Arial, sans-serif;
+        margin: 20px;
+      }
+      .container {
+        display: grid;
+        grid-template-columns: 1fr 1fr 1fr;
+        gap: 20px;
+      }
+      .controls {
+        margin-bottom: 16px;
+        display: flex;
+        gap: 8px;
+        align-items: center;
+      }
+      .results {
+        border: 1px solid #ddd;
+        padding: 12px;
+        border-radius: 8px;
+      }
+      .result {
+        padding: 8px 0;
+        border-bottom: 1px dashed #eee;
+      }
+      .result:last-child {
+        border-bottom: none;
+      }
+      code {
+        background: #f6f8fa;
+        padding: 2px 6px;
+        border-radius: 4px;
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+        align-items: center;
+      }
+      .title {
+        font-weight: 600;
+      }
+      .muted {
+        color: #666;
+        font-size: 12px;
+      }
+      .timing {
+        color: #444;
+        font-size: 12px;
+      }
+      button {
+        cursor: pointer;
+      }
+    </style>
+  </head>
+  <body>
+    <h2>Cranfield IR Demo</h2>
+    <div class="controls">
+      <input
+        id="query"
+        type="text"
+        placeholder="Enter query..."
+        style="flex: 1; padding: 8px"
+      />
+      <select id="model">
+        <option value="bm25">BM25</option>
+        <option value="hybrid">Hybrid</option>
+      </select>
+      <button id="btnSearch">Search</button>
+      <button id="btnBenchmark">Run Benchmark</button>
+    </div>
+
+    <div class="container">
+      <div class="results">
+        <h3>BM25 Results</h3>
+        <div id="results-bm25"></div>
+      </div>
+      <div class="results">
+        <h3>Hybrid Results</h3>
+        <div id="results-hybrid"></div>
+      </div>
+      <div class="results">
+        <h3>Benchmark</h3>
+        <canvas id="chart" height="200"></canvas>
+        <pre id="benchSummary" style="white-space: pre-wrap"></pre>
+      </div>
+    </div>
+
+    <script src="/config.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script>
+      const API_URL =
+        window.API_URL ||
+        (window.process &&
+          window.process.env &&
+          window.process.env.REACT_APP_API_URL) ||
+        "http://localhost:8000";
+
+      const q = document.getElementById("query");
+      const model = document.getElementById("model");
+      const btnSearch = document.getElementById("btnSearch");
+      const btnBenchmark = document.getElementById("btnBenchmark");
+      const resultsBm25 = document.getElementById("results-bm25");
+      const resultsHybrid = document.getElementById("results-hybrid");
+      const benchSummary = document.getElementById("benchSummary");
+
+      let chart;
+
+      async function doSearch() {
+        resultsBm25.innerHTML = "Loading...";
+        resultsHybrid.innerHTML = "Loading...";
+        const [resBm25, resHybrid] = await Promise.all([
+          fetch(
+            `${API_URL}/search?query=${encodeURIComponent(q.value)}&model=bm25`
+          ),
+          fetch(
+            `${API_URL}/search?query=${encodeURIComponent(
+              q.value
+            )}&model=hybrid`
+          ),
+        ]);
+        const [dataBm25, dataHybrid] = await Promise.all([
+          resBm25.json(),
+          resHybrid.json(),
+        ]);
+        const renderList = (data, container) => {
+          container.innerHTML = "";
+          data.slice(0, 20).forEach((item, idx) => {
+            const div = document.createElement("div");
+            div.className = "result";
+            div.innerHTML = `<div class="row"><span>${idx + 1}.</span><code>${
+              item.id
+            }</code></div>
+                             <div class="title">${
+                               item.title || "(no title)"
+                             }</div>
+                             <div class="timing">score=${item.score.toFixed(
+                               4
+                             )}, time=${(item.timing?.total_ms || 0).toFixed(
+              1
+            )}ms</div>`;
+            container.appendChild(div);
+          });
+        };
+        renderList(dataBm25, resultsBm25);
+        renderList(dataHybrid, resultsHybrid);
+      }
+
+      async function doBenchmark() {
+        benchSummary.textContent =
+          "Running benchmark (this may take a while)...";
+        const res = await fetch(`${API_URL}/benchmark`, { method: "POST" });
+        const data = await res.json();
+        const labels = data.results.map((r) => r.model);
+        const p10 = data.results.map((r) => r.precision_at_10);
+        const r20 = data.results.map((r) => r.recall_at_20);
+        const map = data.results.map((r) => r.map);
+        const ndcg = data.results.map((r) => r.ndcg_at_20);
+        const latency = data.results.map((r) => r.avg_latency_ms);
+
+        const ctx = document.getElementById("chart").getContext("2d");
+        if (chart) chart.destroy();
+        chart = new Chart(ctx, {
+          type: "bar",
+          data: {
+            labels,
+            datasets: [
+              {
+                label: "P@10 (%)",
+                data: p10.map(x => x * 100),
+                backgroundColor: "rgba(54, 162, 235, 0.5)",
+                yAxisID: 'y'
+              },
+              {
+                label: "R@20 (%)",
+                data: r20.map(x => x * 100),
+                backgroundColor: "rgba(75, 192, 192, 0.5)",
+                yAxisID: 'y'
+              },
+              {
+                label: "MAP (%)",
+                data: map.map(x => x * 100),
+                backgroundColor: "rgba(255, 206, 86, 0.5)",
+                yAxisID: 'y'
+              },
+              {
+                label: "NDCG@20 (%)",
+                data: ndcg.map(x => x * 100),
+                backgroundColor: "rgba(153, 102, 255, 0.5)",
+                yAxisID: 'y'
+              },
+              {
+                label: "Avg Latency (ms)",
+                data: latency,
+                backgroundColor: "rgba(255, 99, 132, 0.5)",
+                yAxisID: 'y1'
+              },
+            ],
+          },
+          options: {
+            responsive: true,
+            interaction: {
+              mode: 'index',
+              intersect: false,
+            },
+            scales: {
+              y: {
+                type: 'linear',
+                display: true,
+                position: 'left',
+                beginAtZero: true,
+                title: { display: true, text: 'Quality Metrics (%)' }
+              },
+              y1: {
+                type: 'linear',
+                display: true,
+                position: 'right',
+                beginAtZero: true,
+                title: { display: true, text: 'Latency (ms)' },
+                grid: { drawOnChartArea: false }
+              }
+            }
+          },
+        });
+
+        benchSummary.textContent = JSON.stringify(data, null, 2);
+      }
+
+      btnSearch.addEventListener("click", doSearch);
+      btnBenchmark.addEventListener("click", doBenchmark);
+    </script>
+  </body>
+</html>
